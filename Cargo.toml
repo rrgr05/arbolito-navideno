@@ -1,6 +1,6 @@
 [package]
 name = "arbolito_navidad"
-version = "1.1.1"
+version = "1.2.0"
 description = "Arbolito navideño de escritorio"
 edition = "2021"
 

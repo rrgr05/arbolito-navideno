@@ -13,6 +13,7 @@ Ve a **[Releases](../../releases/latest)** y descarga `ArbolitoNavideno-Setup-x.
 ## Cómo se usa
 
 - **Arrastrar** con el ratón para moverlo.
+- Los clics **atraviesan** las zonas vacías de alrededor del árbol: puedes pulsar lo que haya debajo.
 - **Doble clic** para abrir las opciones.
 - **Clic derecho** para el menú rápido (opciones, siempre encima, regalos, estilo, luces, cerrar).
 
@@ -20,8 +21,8 @@ Ve a **[Releases](../../releases/latest)** y descarga `ArbolitoNavideno-Setup-x.
 
 | Sección | Qué se puede cambiar |
 |---|---|
-| **Árbol** | Estilo (Real, Actual, Caricatura), color (verde, blanco, negro), tamaño, siempre encima |
-| **Decorado** | Estrella, esferas (cantidad y color), moños, bastones, regalos, falda, nieve en las ramas, nieve cayendo, piñas y bayas |
+| **Árbol** | Estilo (Real, Actual, Caricatura), color (verde, blanco, negro o uno propio a elegir), tamaño, siempre encima |
+| **Decorado** | Estrella, esferas (cantidad y color), moños, bastones, regalos, falda, nieve en las ramas, nieve cayendo (con acumulación opcional en ramas, regalos y suelo), piñas y bayas |
 | **Guirnalda** | Espumillón, perlas o cinta · 6 colores · espiral a la derecha, a la izquierda o anillos · cantidad · giro |
 | **Luces** | 14 efectos (fijas, parpadeo, secuencia, respirar, pulso, destellos, cascada, ciclo de color, espectro, onda arcoíris, aurora, degradado, transición…), color, velocidad y cantidad |
 | **Rendimiento** | Fluidez: Ahorro (10 fps), Normal (20 fps), Fluido (30 fps) |

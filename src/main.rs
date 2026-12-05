@@ -60,6 +60,13 @@ enum ColorArbol {
     Verde,
     Blanco,
     Negro,
+    /// Color elegido por el usuario (App::color_propio)
+    Personalizado,
+}
+
+/// Tonos (muy oscuro, oscuro, base, claro) sacados de un color personalizado.
+fn tonos(c: Color32) -> (Color32, Color32, Color32, Color32) {
+    (escalar(c, 0.12), escalar(c, 0.45), c, mezclar(c, Color32::WHITE, 0.35))
 }
 
 #[derive(PartialEq, Clone, Copy, Serialize, Deserialize)]
@@ -186,6 +193,18 @@ impl Rng {
         self.0 ^= self.0 << 17;
         (self.0 >> 40) as f32 / (1u64 << 24) as f32
     }
+}
+
+/// Franja de nieve posada sobre una rama (coordenadas normalizadas del lienzo).
+struct FranjaNieve {
+    x: f32,
+    y: f32,
+    dir: Vec2,
+    largo: f32,
+    grosor: f32,
+    umbral: f32,
+    /// rama de atrás asomando por un lado: algo más apagada
+    fondo: bool,
 }
 
 /// Coordenadas normalizadas (0..1) -> píxeles, en un cuadrado centrado.
@@ -530,14 +549,15 @@ fn generar_arbol(
     l: &Lienzo,
     estilo: EstiloArbol,
     color: ColorArbol,
+    propio: Color32,
     nieve: bool,
     rect: Rect,
     ctx: &egui::Context,
 ) -> (Vec<Shape>, Option<egui::TextureHandle>) {
     match estilo {
-        EstiloArbol::Real => generar_real(l, color, nieve, rect, ctx.pixels_per_point(), ctx),
-        EstiloArbol::Actual => generar_agujas(l, color, nieve, rect, ctx.pixels_per_point(), ctx),
-        EstiloArbol::Caricatura => (generar_caricatura(l, color, nieve), None),
+        EstiloArbol::Real => generar_real(l, color, propio, nieve, rect, ctx.pixels_per_point(), ctx),
+        EstiloArbol::Actual => generar_agujas(l, color, propio, nieve, rect, ctx.pixels_per_point(), ctx),
+        EstiloArbol::Caricatura => (generar_caricatura(l, color, propio, nieve), None),
     }
 }
 
@@ -556,17 +576,19 @@ type Trazo = (f32, Pos2, Pos2, f32, Color32);
 /// Árbol realista: se generan ~100.000 agujas sobre ramas en 3D y se pintan
 /// UNA vez con antialiasing (tiny-skia) en una textura. Cada fotograma solo
 /// dibuja esa imagen, así que es denso y ligero a la vez.
-fn generar_real(l: &Lienzo, color: ColorArbol, nieve: bool, rect: Rect, ppp: f32, ctx: &egui::Context) -> (Vec<Shape>, Option<egui::TextureHandle>) {
+fn generar_real(l: &Lienzo, color: ColorArbol, propio: Color32, nieve: bool, rect: Rect, ppp: f32, ctx: &egui::Context) -> (Vec<Shape>, Option<egui::TextureHandle>) {
     use tiny_skia as sk;
     let (oscuro, medio, claro, brote) = match color {
         ColorArbol::Verde => (rgb(4, 22, 12), rgb(28, 74, 40), rgb(80, 132, 70), rgb(150, 188, 100)),
         ColorArbol::Blanco => (rgb(92, 102, 126), rgb(198, 206, 222), rgb(240, 244, 250), rgb(255, 255, 255)),
         ColorArbol::Negro => (rgb(2, 2, 3), rgb(24, 25, 29), rgb(62, 64, 72), rgb(108, 110, 120)),
+        ColorArbol::Personalizado => tonos(propio),
     };
     let madera = match color {
         ColorArbol::Verde => rgb(45, 32, 20),
         ColorArbol::Blanco => rgb(160, 165, 180),
         ColorArbol::Negro => rgb(18, 16, 16),
+        ColorArbol::Personalizado => rgb(45, 32, 20),
     };
 
     let w = (rect.width() * ppp).ceil().max(1.0) as u32;
@@ -955,11 +977,15 @@ fn resplandor(painter: &egui::Painter, c: Pos2, r: f32, col: Color32, a: f32) {
 }
 
 /// Árbol de caricatura: pisos con bordes redondeados, colores planos y contorno grueso.
-fn generar_caricatura(l: &Lienzo, color: ColorArbol, nieve: bool) -> Vec<Shape> {
+fn generar_caricatura(l: &Lienzo, color: ColorArbol, propio: Color32, nieve: bool) -> Vec<Shape> {
     let (base, claro, borde) = match color {
         ColorArbol::Verde => (rgb(55, 165, 75), rgb(120, 210, 110), rgb(18, 60, 28)),
         ColorArbol::Blanco => (rgb(238, 243, 250), rgb(255, 255, 255), rgb(105, 115, 140)),
         ColorArbol::Negro => (rgb(42, 42, 50), rgb(85, 85, 100), rgb(4, 4, 6)),
+        ColorArbol::Personalizado => {
+            let (muy_oscuro, _, base, claro) = tonos(propio);
+            (base, claro, muy_oscuro)
+        }
     };
     let pisos: [(f32, f32, f32); 4] = [(0.075, 0.30, 0.15), (0.19, 0.46, 0.21), (0.33, 0.63, 0.265), (0.48, 0.80, 0.31)];
     let grosor = l.s(0.007).max(2.0);
@@ -1009,11 +1035,15 @@ fn generar_caricatura(l: &Lienzo, color: ColorArbol, nieve: bool) -> Vec<Shape> 
     formas
 }
 
-fn generar_agujas(l: &Lienzo, color: ColorArbol, nieve: bool, rect: Rect, ppp: f32, ctx: &egui::Context) -> (Vec<Shape>, Option<egui::TextureHandle>) {
+fn generar_agujas(l: &Lienzo, color: ColorArbol, propio: Color32, nieve: bool, rect: Rect, ppp: f32, ctx: &egui::Context) -> (Vec<Shape>, Option<egui::TextureHandle>) {
     let (oscuro, claro, tinte) = match color {
         ColorArbol::Verde => (rgb(14, 52, 24), rgb(98, 170, 82), rgb(50, 105, 95)),
         ColorArbol::Blanco => (rgb(130, 140, 165), rgb(253, 254, 255), rgb(215, 228, 250)),
         ColorArbol::Negro => (rgb(6, 6, 8), rgb(92, 95, 105), rgb(35, 40, 58)),
+        ColorArbol::Personalizado => {
+            let (muy_oscuro, oscuro, base, _) = tonos(propio);
+            (muy_oscuro, mezclar(base, Color32::WHITE, 0.2), oscuro)
+        }
     };
     let mut rellenos: Vec<(Vec<Pos2>, Color32)> = Vec::new();
 
@@ -1074,6 +1104,7 @@ fn generar_agujas(l: &Lienzo, color: ColorArbol, nieve: bool, rect: Rect, ppp: f
 struct ClaveCache {
     estilo: EstiloArbol,
     color: ColorArbol,
+    propio: [u8; 3],
     nieve: bool,
     rect: [i32; 4],
 }
@@ -1098,6 +1129,7 @@ struct Decorado {
     falda: bool,
     nieve_ramas: bool,
     nieve_cae: bool,
+    nieve_acumula: bool,
     pinas: bool,
 }
 
@@ -1127,6 +1159,7 @@ impl Decorado {
             falda: true,
             nieve_ramas: false,
             nieve_cae: false,
+            nieve_acumula: true,
             pinas: false,
         };
         match estilo {
@@ -1168,6 +1201,7 @@ impl Decorado {
             falda: a.falda,
             nieve_ramas: a.nieve_ramas,
             nieve_cae: a.nieve_cae,
+            nieve_acumula: a.nieve_acumula,
             pinas: a.pinas,
         }
     }
@@ -1197,6 +1231,7 @@ impl Decorado {
         a.falda = self.falda;
         a.nieve_ramas = self.nieve_ramas;
         a.nieve_cae = self.nieve_cae;
+        a.nieve_acumula = self.nieve_acumula;
         a.pinas = self.pinas;
     }
 }
@@ -1214,6 +1249,8 @@ fn indice(e: EstiloArbol) -> usize {
 struct App {
     estilo: EstiloArbol,
     color_arbol: ColorArbol,
+    /// Color del árbol cuando se elige "Propio"
+    color_propio: [u8; 3],
     estrella: bool,
     esferas: bool,
     cantidad_esferas: usize,
@@ -1230,6 +1267,7 @@ struct App {
     falda: bool,
     nieve_ramas: bool,
     nieve_cae: bool,
+    nieve_acumula: bool,
     pinas: bool,
     modo_luces: ModoLuces,
     color_luces: ColorLuces,
@@ -1257,6 +1295,15 @@ struct App {
     cache: Option<(ClaveCache, Vec<Shape>, Option<egui::TextureHandle>)>,
     #[serde(skip)]
     arrastre: Option<Pos2>,
+    /// Los clics atraviesan la ventana (cursor sobre zona transparente)
+    #[serde(skip)]
+    paso_raton: bool,
+    /// El menú del clic derecho está abierto
+    #[serde(skip)]
+    menu_abierto: bool,
+    /// Posición de la ventana de opciones, fijada al abrirla
+    #[serde(skip)]
+    pos_opciones: Option<Pos2>,
     /// Momento (segundos) en que toca devolver memoria a Windows
     #[serde(skip)]
     proximo_recorte: f64,
@@ -1269,6 +1316,7 @@ impl Default for App {
         let mut app = Self {
             estilo: EstiloArbol::Real,
             color_arbol: ColorArbol::Verde,
+            color_propio: [40, 120, 170],
             estrella: true,
             esferas: true,
             cantidad_esferas: 22,
@@ -1285,6 +1333,7 @@ impl Default for App {
             falda: true,
             nieve_ramas: false,
             nieve_cae: false,
+            nieve_acumula: true,
             pinas: false,
             modo_luces: ModoLuces::CicloColor,
             color_luces: ColorLuces::Calidas,
@@ -1306,6 +1355,9 @@ impl Default for App {
             encima_aplicado: None,
             cache: None,
             arrastre: None,
+            paso_raton: false,
+            menu_abierto: false,
+            pos_opciones: None,
             proximo_recorte: 3.0,
             estaba_minimizada: false,
         };
@@ -1341,6 +1393,48 @@ impl App {
     }
 
     /// ¿Hay algo moviéndose? Si no, no se repinta (consumo casi nulo).
+    /// ¿El punto (coordenadas normalizadas del lienzo) cae sobre algo visible?
+    fn sobre_arbol(&self, x: f32, y: f32) -> bool {
+        let m = 0.015; // pequeño margen para no "perder" el árbol en los bordes
+        let copa = (CIMA - m..=BASE + m).contains(&y) && (x - 0.5).abs() <= envolvente(y) + m;
+        let estrella = self.estrella && (x - 0.5).hypot(y - 0.068) <= 0.07;
+        let tronco = (0.46..=0.54).contains(&x) && (0.75..=0.89).contains(&y);
+        let falda = self.falda && ((x - 0.5) / 0.34).powi(2) + ((y - 0.888) / 0.055).powi(2) <= 1.0;
+        let regalos = self.regalos
+            && [(0.20, 0.835, 0.13, 0.085), (0.63, 0.825, 0.14, 0.095), (0.40, 0.875, 0.11, 0.065)]
+                .iter()
+                .any(|&(bx, by, w, h)| (bx - m..=bx + w + 0.03).contains(&x) && (by - 0.035..=by + h + m).contains(&y));
+        copa || estrella || tronco || falda || regalos
+    }
+
+    /// Deja pasar los clics por las zonas transparentes de la ventana.
+    /// Con el paso activado la ventana no recibe el ratón, así que la posición
+    /// se consulta a Windows y se revisa con un repintado periódico.
+    fn actualizar_paso_raton(&mut self, ctx: &egui::Context) {
+        let ventana = ctx.input(|i| i.viewport().outer_rect);
+        let ppp = ctx.input(|i| i.viewport().native_pixels_per_point).unwrap_or(1.0);
+        let (Some(ventana), Some(c)) = (ventana, cursor_global()) else { return };
+        let local = c / ppp - ventana.min.to_vec2();
+        let dentro = ctx.screen_rect().contains(local);
+
+        let pasar = if self.arrastre.is_some() || self.menu_abierto || ctx.input(|i| i.pointer.any_down()) {
+            false
+        } else if !dentro {
+            true
+        } else {
+            let l = Lienzo::new(ctx.screen_rect());
+            let n = (local - l.origen) / l.lado;
+            !self.sobre_arbol(n.x, n.y)
+        };
+        if pasar != self.paso_raton {
+            ctx.send_viewport_cmd(ViewportCommand::MousePassthrough(pasar));
+            self.paso_raton = pasar;        }
+        // Vigilar el cursor: rápido si está encima de la ventana, despacio si no
+        if self.arrastre.is_none() {
+            ctx.request_repaint_after(Duration::from_millis(if dentro { 80 } else { 300 }));
+        }
+    }
+
     fn animado(&self) -> bool {
         let luces = !matches!(self.modo_luces, ModoLuces::Apagadas | ModoLuces::Fijas);
         let destellos = self.guirnalda && self.estilo_guirnalda == EstiloGuirnalda::Espumillon;
@@ -1464,8 +1558,19 @@ impl App {
             segmentado(
                 ui,
                 &mut self.color_arbol,
-                &[(ColorArbol::Verde, "Verde"), (ColorArbol::Blanco, "Blanco"), (ColorArbol::Negro, "Negro")],
+                &[
+                    (ColorArbol::Verde, "Verde"),
+                    (ColorArbol::Blanco, "Blanco"),
+                    (ColorArbol::Negro, "Negro"),
+                    (ColorArbol::Personalizado, "Propio"),
+                ],
             );
+            if self.color_arbol == ColorArbol::Personalizado {
+                ui.horizontal(|ui| {
+                    ui.label(sub("Elige el color"));
+                    ui.color_edit_button_srgb(&mut self.color_propio);
+                });
+            }
             ui.label(sub("Tamaño"));
             ui.add(egui::Slider::new(&mut self.tamano, 300.0..=1000.0).suffix(" px"));
             fila_toggle(ui, "Siempre encima", &mut self.siempre_encima);
@@ -1524,6 +1629,9 @@ impl App {
             fila_toggle(ui, "Falda del árbol", &mut self.falda);
             fila_toggle(ui, "Nieve en las ramas", &mut self.nieve_ramas);
             fila_toggle(ui, "Nieve cayendo", &mut self.nieve_cae);
+            if self.nieve_cae {
+                fila_toggle(ui, "Nieve que se acumula", &mut self.nieve_acumula);
+            }
             fila_toggle(ui, "Piñas y bayas", &mut self.pinas);
             ui.label(sub("Color de adornos"));
             egui::ComboBox::new("color_adornos", "")
@@ -1610,15 +1718,168 @@ impl App {
         let clave = ClaveCache {
             estilo: self.estilo,
             color: self.color_arbol,
+            propio: self.color_propio,
             nieve: self.nieve_ramas,
             rect: [rect.min.x as i32, rect.min.y as i32, rect.max.x as i32, rect.max.y as i32],
         };
         if self.cache.as_ref().map(|c| c.0) != Some(clave) {
             let l = Lienzo::new(rect);
-            let (formas, textura) = generar_arbol(&l, self.estilo, self.color_arbol, self.nieve_ramas, rect, ctx);
+            let (formas, textura) = generar_arbol(&l, self.estilo, self.color_arbol, self.propio(), self.nieve_ramas, rect, ctx);
             self.cache = Some((clave, formas, textura));
             // tras generar el árbol quedan búferes temporales: liberar en 2 s
             self.proximo_recorte = ctx.input(|i| i.time) + 2.0;
+        }
+    }
+
+    /// Nieve que se va acumulando en las ramas, los regalos y el suelo.
+    /// Ciclo de 2 minutos: crece 100 s, se mantiene 10 s y se derrite en 10 s.
+    fn propio(&self) -> Color32 {
+        let [r, g, b] = self.color_propio;
+        rgb(r, g, b)
+    }
+
+    fn nivel_nieve(t: f32) -> Option<(f32, f32)> {
+        const CICLO: f32 = 120.0;
+        let s = t % CICLO;
+        let nivel = (s / 100.0).min(1.0); // 0 = nada, 1 = máximo
+        let opacidad = if s < 110.0 { 1.0 } else { 1.0 - (s - 110.0) / 10.0 };
+        (nivel >= 0.02 && opacidad > 0.0).then_some((nivel, opacidad))
+    }
+
+    /// Franjas de nieve (centro, dirección, largo, grosor, umbral, al fondo)
+    /// posadas sobre las ramas según la forma de cada estilo, alrededor de todo el árbol.
+    fn sitios_nieve(&self) -> Vec<FranjaNieve> {
+        let mut rng = Rng::new(4242);
+        let mut v = Vec::with_capacity(160);
+        match self.estilo {
+            // Sobre las ramas, con el mismo modelo de rama que generar_real.
+            // Ramas de delante y también las de los lados y el contorno.
+            EstiloArbol::Real => {
+                while v.len() < 130 {
+                    let (r1, r2, r3, r4, r5) = (rng.f(), rng.f(), rng.f(), rng.f(), rng.f());
+                    let y = CIMA + 0.05 + r1.sqrt() * (BASE - CIMA - 0.07);
+                    let phi = r2 * 2.0 * PI;
+                    let (sx, cz) = (phi.sin(), phi.cos());
+                    // las de atrás solo se ven asomando por los lados
+                    if cz < 0.0 && sx.abs() < 0.8 {
+                        continue;
+                    }
+                    let largo = envolvente(y) * (0.75 + 0.2 * r3);
+                    let t = 0.5 + 0.4 * r4;
+                    let caida = 0.23;
+                    let x = 0.5 + t * largo * sx;
+                    let yy = y + t * largo * caida - t * t * largo * 0.12;
+                    let dir = vec2(largo * sx, largo * (caida - 0.24 * t)).normalized();
+                    v.push(FranjaNieve { x, y: yy, dir, largo: 0.028 + 0.025 * r5, grosor: 0.0055 + 0.003 * r3, umbral: r5 * 0.75, fondo: cz < 0.0 });
+                }
+            }
+            // Sobre las agujas de cada piso, más en los bordes
+            EstiloArbol::Actual => {
+                for _ in 0..130 {
+                    let (r1, r2, r3, r4, r5) = (rng.f(), rng.f(), rng.f(), rng.f(), rng.f());
+                    let k = (r1.sqrt() * PISOS).min(PISOS - 0.01).floor();
+                    let y = CIMA + (k + 0.3 + 0.6 * r3) / PISOS * (BASE - CIMA);
+                    let lado = if r2 < 0.5 { -1.0 } else { 1.0 };
+                    let u = lado * (r4 * 2.0 - 1.0).abs().sqrt(); // sesgo hacia los bordes
+                    let x = 0.5 + u * medio_ancho(y) * 0.9;
+                    let caida = 0.25 + 0.3 * (1.0 - u.abs());
+                    let dir = vec2(lado * caida.cos(), caida.sin());
+                    v.push(FranjaNieve { x, y, dir, largo: 0.024 + 0.022 * r5, grosor: 0.005 + 0.003 * r3, umbral: r5 * 0.75, fondo: false });
+                }
+            }
+            // A lo largo de los lados visibles de cada triángulo
+            EstiloArbol::Caricatura => {
+                let pisos: [(f32, f32, f32); 4] = [(0.075, 0.30, 0.15), (0.19, 0.46, 0.21), (0.33, 0.63, 0.265), (0.48, 0.80, 0.31)];
+                let mut tapa = 0.0_f32; // hasta dónde tapa el piso de arriba
+                for &(y0, y1, w) in &pisos {
+                    let desde = ((tapa + 0.03 - y0) / (y1 - y0)).clamp(0.15, 0.9);
+                    for i in 0..8 {
+                        let (r1, r2) = (rng.f(), rng.f());
+                        let f = desde + (0.95 - desde) * ((i / 2) as f32 + 0.5) / 4.0;
+                        let lado = if i % 2 == 0 { 1.0 } else { -1.0 };
+                        let dir = vec2(lado * w, y1 - y0).normalized();
+                        let (x, y) = (0.5 + lado * w * f, y0 + (y1 - y0) * f);
+                        v.push(FranjaNieve { x, y, dir, largo: 0.05 + 0.02 * r1, grosor: 0.008, umbral: r2 * 0.75, fondo: false });
+                    }
+                    tapa = y1;
+                }
+            }
+        }
+        v
+    }
+
+    /// Nieve acumulada en las ramas y encima de los regalos (va delante del árbol).
+    fn dibujar_acumulacion(&self, painter: &egui::Painter, l: &Lienzo, t: f32) {
+        let Some((nivel, opacidad)) = Self::nivel_nieve(t) else { return };
+        let blanco = con_alpha(rgb(248, 250, 255), 0.95 * opacidad);
+        let sombra = con_alpha(rgb(190, 204, 225), 0.85 * opacidad);
+        // Cada copo tiene su umbral: aparece cuando el nivel lo supera y luego engorda
+        let crecer = |umbral: f32| ((nivel - umbral) / 0.25).clamp(0.0, 1.0);
+
+        // Cada franja es un montoncito alargado encima de la rama: plano por
+        // debajo (apoyado) y abombado por arriba, grueso en el centro y fino en
+        // las puntas. Un solo polígono por franja para gastar poca CPU.
+        let fondo = con_alpha(rgb(205, 214, 230), 0.9 * opacidad);
+        let mut sombras = Vec::new();
+        let mut copos = Vec::new();
+        for f in self.sitios_nieve() {
+            let g = crecer(f.umbral);
+            if g <= 0.0 {
+                continue;
+            }
+            let largo = l.s(f.largo) * (0.45 + 0.55 * g);
+            let grosor = l.s(f.grosor) * (0.35 + 0.65 * g);
+            let c = l.p(f.x, f.y);
+            // "arriba" perpendicular a la rama
+            let mut arriba = vec2(f.dir.y, -f.dir.x);
+            if arriba.y > 0.0 {
+                arriba = -arriba;
+            }
+            let n = 8;
+            let mut pts = Vec::with_capacity(n + 3);
+            for k in 0..=n {
+                let u = k as f32 / n as f32;
+                pts.push(c + f.dir * (largo * (u - 0.5)) + arriba * (grosor * (u * PI).sin()));
+            }
+            pts.push(c + f.dir * (largo * 0.4) - arriba * (grosor * 0.25));
+            pts.push(c - f.dir * (largo * 0.4) - arriba * (grosor * 0.25));
+            let desplazado: Vec<Pos2> = pts.iter().map(|&p| p - arriba * (grosor * 0.3)).collect();
+            sombras.push(Shape::convex_polygon(desplazado, sombra, Stroke::NONE));
+            copos.push(Shape::convex_polygon(pts, if f.fondo { fondo } else { blanco }, Stroke::NONE));
+        }
+        painter.extend(sombras);
+        painter.extend(copos);
+
+        if self.regalos {
+            let g = crecer(0.15);
+            if g > 0.0 {
+                for &(x, y, w) in &[(0.20, 0.835, 0.13), (0.63, 0.825, 0.14), (0.40, 0.875, 0.11)] {
+                    let alto = 0.004 + 0.010 * g;
+                    let caja = Rect::from_min_max(l.p(x, y - alto), l.p(x + w + 0.02, y + 0.002));
+                    painter.rect_filled(caja, l.s(alto * 0.5), blanco);
+                }
+            }
+        }
+    }
+
+    /// Manto de nieve en el suelo: se pinta antes que la falda y los regalos,
+    /// para que queden apoyados encima.
+    fn dibujar_suelo_nevado(&self, painter: &egui::Painter, l: &Lienzo, t: f32) {
+        let Some((nivel, opacidad)) = Self::nivel_nieve(t) else { return };
+        let g = nivel.sqrt();
+        let blanco = con_alpha(rgb(248, 250, 255), 0.95 * opacidad);
+        let sombra = con_alpha(rgb(190, 204, 225), 0.85 * opacidad);
+        let c = l.p(0.5, 0.915);
+        let rx = l.s(0.20 + 0.20 * g);
+        let ry = l.s(0.015 + 0.025 * g);
+        painter.add(Shape::convex_polygon(elipse(c + vec2(0.0, ry * 0.25), rx, ry), sombra, Stroke::NONE));
+        painter.add(Shape::convex_polygon(elipse(c, rx * 0.97, ry * 0.85), blanco, Stroke::NONE));
+        // Montículos repartidos por todo el contorno (delante, a los lados y detrás)
+        for i in 0..12 {
+            let a = i as f32 / 12.0 * 2.0 * PI + 0.3;
+            let p = c + vec2(a.cos() * rx * 0.8, a.sin() * ry * 0.7 - ry * 0.25);
+            let r = ry * (0.55 + 0.25 * ((i * 7 % 5) as f32 / 5.0));
+            painter.add(Shape::convex_polygon(elipse(p, r * 1.8, r * 0.75), blanco, Stroke::NONE));
         }
     }
 
@@ -1629,6 +1890,10 @@ impl App {
         let real = self.estilo == EstiloArbol::Real;
         let tinta = rgb(20, 20, 25);
         let borde = if toon { Stroke::new(l.s(0.004).max(1.5), tinta) } else { Stroke::NONE };
+
+        if self.nieve_cae && self.nieve_acumula {
+            self.dibujar_suelo_nevado(painter, &l, t);
+        }
 
         // Falda del árbol
         if self.falda {
@@ -2025,6 +2290,9 @@ impl App {
                 let p = pos2(rect.left() + x * rect.width(), rect.top() + y * rect.height());
                 painter.circle_filled(p, tam, con_alpha(Color32::WHITE, 0.85));
             }
+            if self.nieve_acumula {
+                self.dibujar_acumulacion(painter, &l, t);
+            }
         }
     }
 }
@@ -2112,7 +2380,9 @@ impl eframe::App for App {
                     painter.text(pos, Align2::CENTER_BOTTOM, pista, FontId::proportional(12.0), Color32::WHITE);
                 }
 
+                self.menu_abierto = false;
                 resp.context_menu(|ui| {
+                    self.menu_abierto = true;
                     ui.set_min_width(220.0);
                     if ui.button("⚙   Opciones…").clicked() {
                         self.mostrar_opciones = true;
@@ -2142,10 +2412,26 @@ impl eframe::App for App {
             });
 
         // Ventana de opciones aparte (con marco normal)
-        if self.mostrar_opciones {
+        if !self.mostrar_opciones {
+            self.pos_opciones = None;
+        } else {
+            // Al abrirse, colocarla junto al árbol: a la derecha, o a la izquierda si no cabe
+            if self.pos_opciones.is_none() {
+                let (arbol, pantalla) = ctx.input(|i| (i.viewport().outer_rect, i.viewport().monitor_size));
+                if let Some(a) = arbol {
+                    let pantalla = pantalla.unwrap_or(vec2(f32::MAX, f32::MAX));
+                    let x = if a.max.x + 8.0 + 360.0 <= pantalla.x { a.max.x + 8.0 } else { (a.min.x - 8.0 - 360.0).max(0.0) };
+                    let y = a.min.y.min(pantalla.y - 820.0).max(0.0);
+                    self.pos_opciones = Some(pos2(x, y));
+                }
+            }
+            let mut constructor = egui::ViewportBuilder::default();
+            if let Some(p) = self.pos_opciones {
+                constructor = constructor.with_position(p);
+            }
             ctx.show_viewport_immediate(
                 ViewportId::from_hash_of("opciones"),
-                egui::ViewportBuilder::default()
+                constructor
                     .with_title("Opciones del arbolito")
                     .with_icon(icono())
                     .with_inner_size([360.0, 780.0])
@@ -2163,6 +2449,9 @@ impl eframe::App for App {
 
         // Repintar solo lo necesario: nada si está minimizado o sin animaciones
         let minimizada = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if !minimizada {
+            self.actualizar_paso_raton(ctx);
+        }
         if self.arrastre.is_none() && !minimizada && self.animado() {
             ctx.request_repaint_after(Duration::from_secs_f32(1.0 / self.fps.clamp(5, 60) as f32));
         }
