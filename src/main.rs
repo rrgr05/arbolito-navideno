@@ -418,6 +418,15 @@ fn sub(t: &str) -> egui::RichText {
 }
 
 /// Sección con fondo redondeado.
+/// Versión (tomada de Cargo.toml) y autor del programa.
+fn acerca_de(ui: &mut egui::Ui) {
+    ui.label(egui::RichText::new("Arbolito navideño").strong().size(16.0));
+    ui.label(format!("Versión {}", env!("CARGO_PKG_VERSION")));
+    ui.label("Hecho por Randy Garcia");
+    ui.hyperlink_to("Página del proyecto en GitHub", "https://github.com/rrgr05/arbolito-navideno");
+    ui.label(egui::RichText::new("Licencia MIT").weak());
+}
+
 fn tarjeta(ui: &mut egui::Ui, icono: &str, titulo: &str, contenido: impl FnOnce(&mut egui::Ui)) {
     egui::Frame::none()
         .fill(TARJETA)
@@ -1304,6 +1313,9 @@ struct App {
     /// Posición de la ventana de opciones, fijada al abrirla
     #[serde(skip)]
     pos_opciones: Option<Pos2>,
+    /// Ventanita "Acerca de" abierta
+    #[serde(skip)]
+    mostrar_acerca: bool,
     /// Momento (segundos) en que toca devolver memoria a Windows
     #[serde(skip)]
     proximo_recorte: f64,
@@ -1358,6 +1370,7 @@ impl Default for App {
             paso_raton: false,
             menu_abierto: false,
             pos_opciones: None,
+            mostrar_acerca: false,
             proximo_recorte: 3.0,
             estaba_minimizada: false,
         };
@@ -1695,6 +1708,8 @@ impl App {
             segmentado(ui, &mut self.fps, &[(10, "Ahorro"), (20, "Normal"), (30, "Fluido")]);
             ui.label(sub("Menos fluidez = menos consumo de CPU y batería. Con luces fijas o apagadas y sin nieve cayendo, casi no consume."));
         });
+
+        tarjeta(ui, "ℹ", "Acerca de", acerca_de);
 
         let ancho = (ui.available_width() - 8.0) / 2.0;
         ui.horizontal(|ui| {
@@ -2388,6 +2403,10 @@ impl eframe::App for App {
                         self.mostrar_opciones = true;
                         ui.close_menu();
                     }
+                    if ui.button("ℹ   Acerca de…").clicked() {
+                        self.mostrar_acerca = true;
+                        ui.close_menu();
+                    }
                     ui.separator();
                     fila_toggle(ui, "📌  Siempre encima", &mut self.siempre_encima);
                     fila_toggle(ui, "🎁  Regalos", &mut self.regalos);
@@ -2445,6 +2464,27 @@ impl eframe::App for App {
                     }
                 },
             );
+        }
+
+        // Ventanita "Acerca de", junto al árbol
+        if self.mostrar_acerca {
+            let mut constructor = egui::ViewportBuilder::default()
+                .with_title("Acerca de")
+                .with_icon(icono())
+                .with_inner_size([300.0, 170.0])
+                .with_resizable(false)
+                .with_always_on_top();
+            if let Some(a) = ctx.input(|i| i.viewport().outer_rect) {
+                constructor = constructor.with_position(pos2(a.max.x + 8.0, a.min.y + 40.0));
+            }
+            ctx.show_viewport_immediate(ViewportId::from_hash_of("acerca"), constructor, |ctx, _clase| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    ui.vertical_centered(acerca_de);
+                });
+                if ctx.input(|i| i.viewport().close_requested()) {
+                    self.mostrar_acerca = false;
+                }
+            });
         }
 
         // Repintar solo lo necesario: nada si está minimizado o sin animaciones
