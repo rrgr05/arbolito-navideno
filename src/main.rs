@@ -195,6 +195,17 @@ impl Rng {
     }
 }
 
+/// Estado del modo captura (imágenes para el README).
+struct Captura {
+    dir: std::path::PathBuf,
+    paso: usize,
+    listo_en: f64,
+    pedida: bool,
+    desplazar: f32,
+    /// escena de opciones: el panel se muestra en la ventana principal
+    panel: bool,
+}
+
 /// Franja de nieve posada sobre una rama (coordenadas normalizadas del lienzo).
 struct FranjaNieve {
     x: f32,
@@ -1296,6 +1307,9 @@ struct App {
     mostrar_opciones: bool,
     #[serde(skip)]
     cerrar: bool,
+    /// Modo captura (ARBOLITO_CAPTURA): genera las imágenes del README
+    #[serde(skip)]
+    captura: Option<Captura>,
     #[serde(skip)]
     tamano_aplicado: f32,
     #[serde(skip)]
@@ -1363,6 +1377,7 @@ impl Default for App {
             estilo_previo: None,
             mostrar_opciones: false,
             cerrar: false,
+            captura: None,
             tamano_aplicado: 0.0,
             encima_aplicado: None,
             cache: None,
@@ -1388,7 +1403,91 @@ impl App {
             .and_then(|s| eframe::get_value(s, eframe::APP_KEY))
             .unwrap_or_default();
         app.sanear();
+        if let Some(dir) = std::env::var_os("ARBOLITO_CAPTURA") {
+            app = App { captura: Some(Captura { dir: dir.into(), paso: 0, listo_en: 3.0, pedida: false, desplazar: 0.0, panel: false }), ..App::default() };
+            app.siempre_encima = false;
+            app.decorados[indice(EstiloArbol::Real)].saneado().aplicar(&mut app);
+        }
         app
+    }
+
+    /// Modo captura: prepara cada escena, espera a que se pinte y pide la imagen.
+    fn avanzar_captura(&mut self, ctx: &egui::Context) {
+        let Some(c) = &mut self.captura else { return };
+        ctx.request_repaint();
+        let ahora = ctx.input(|i| i.time);
+        if c.pedida || ahora < c.listo_en {
+            return;
+        }
+        // (estilo, color, luces, opciones abiertas, desplazamiento)
+        let escenas: [(EstiloArbol, ColorArbol, ModoLuces, bool, f32); 6] = [
+            (EstiloArbol::Real, ColorArbol::Verde, ModoLuces::CicloColor, false, 0.0),
+            (EstiloArbol::Actual, ColorArbol::Verde, ModoLuces::Parpadeo, false, 0.0),
+            (EstiloArbol::Caricatura, ColorArbol::Verde, ModoLuces::OndaArcoiris, false, 0.0),
+            (EstiloArbol::Real, ColorArbol::Personalizado, ModoLuces::Fijas, false, 0.0),
+            (EstiloArbol::Real, ColorArbol::Verde, ModoLuces::CicloColor, true, 0.0),
+            (EstiloArbol::Real, ColorArbol::Verde, ModoLuces::CicloColor, true, 760.0),
+        ];
+        let Some(&(estilo, color, luces, opciones, desplazar)) = escenas.get(c.paso) else {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        };
+        if self.estilo != estilo || self.color_arbol != color || self.modo_luces != luces || c.panel != opciones || c.desplazar != desplazar {
+            // aplicar la escena y dejar 2,5 s para que se genere y se pinte
+            c.desplazar = desplazar;
+            c.listo_en = ahora + 2.5;
+            self.estilo = estilo;
+            self.color_arbol = color;
+            self.modo_luces = luces;
+            if opciones && !c.panel {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(380.0, 860.0)));
+            }
+            c.panel = opciones;
+            if color == ColorArbol::Personalizado {
+                self.color_propio = [30, 110, 160];
+            }
+            return;
+        }
+        c.pedida = true;
+        ctx.send_viewport_cmd(ViewportCommand::Screenshot);
+    }
+
+    /// Guarda la imagen pedida cuando llega (en la ventana que corresponda).
+    fn recoger_captura(&mut self, ctx: &egui::Context, id: ViewportId) {
+        let Some(c) = &mut self.captura else { return };
+        let imagen = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                // solo se pide una imagen a la vez: vale venga por donde venga
+                egui::Event::Screenshot { viewport_id, image, .. } if *viewport_id == id || c.pedida => Some(image.clone()),
+                _ => None,
+            })
+        });
+        let Some(img) = imagen else { return };
+        let nombres = ["arbol-real", "arbol-actual", "arbol-caricatura", "arbol-color-propio", "opciones-1", "opciones-2"];
+        // El árbol se compone sobre un cielo nocturno (la ventana es transparente);
+        // la ventana de opciones ya es opaca y se guarda tal cual.
+        let alto = img.size[1].max(1) as f32;
+        let bytes: Vec<u8> = img
+            .pixels
+            .iter()
+            .enumerate()
+            .flat_map(|(i, p)| {
+                let [r, g, b, a] = p.to_array();
+                if id != ViewportId::ROOT {
+                    return [r, g, b, 255];
+                }
+                let fondo = mezclar(rgb(14, 22, 48), rgb(40, 58, 100), (i / img.size[0]) as f32 / alto);
+                let k = 1.0 - a as f32 / 255.0;
+                let m = |c: u8, f: u8| (c as f32 + f as f32 * k).min(255.0) as u8;
+                [m(r, fondo.r()), m(g, fondo.g()), m(b, fondo.b()), 255]
+            })
+            .collect();
+        if let Some(pm) = tiny_skia::IntSize::from_wh(img.size[0] as u32, img.size[1] as u32).and_then(|t| tiny_skia::Pixmap::from_vec(bytes, t)) {
+            let _ = pm.save_png(c.dir.join(format!("{}.png", nombres[c.paso.min(5)])));
+        }
+        c.paso += 1;
+        c.pedida = false;
+        c.listo_en = ctx.input(|i| i.time) + 0.5;
     }
 
     /// Valida la configuración cargada: un archivo dañado o editado a mano
@@ -1776,7 +1875,8 @@ impl App {
                     let phi = r2 * 2.0 * PI;
                     let (sx, cz) = (phi.sin(), phi.cos());
                     // las de atrás solo se ven asomando por los lados
-                    if cz < 0.0 && sx.abs() < 0.8 {
+                    // y las que apuntan hacia quien mira darían franjas verticales
+                    if (cz < 0.0 && sx.abs() < 0.8) || sx.abs() < 0.35 {
                         continue;
                     }
                     let largo = envolvente(y) * (0.75 + 0.2 * r3);
@@ -2322,6 +2422,9 @@ impl eframe::App for App {
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        if self.captura.is_some() {
+            return; // el modo captura no toca la configuración del usuario
+        }
         // Los campos activos pertenecen al estilo ya aplicado
         let activo = self.estilo_previo.unwrap_or(self.estilo);
         self.decorados[indice(activo)] = Decorado::de(self);
@@ -2329,6 +2432,15 @@ impl eframe::App for App {
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.recoger_captura(ctx, ViewportId::ROOT);
+        self.avanzar_captura(ctx);
+        if let Some(c) = self.captura.as_ref().filter(|c| c.panel) {
+            let zona = egui::ScrollArea::vertical().vertical_scroll_offset(c.desplazar);
+            egui::CentralPanel::default().show(ctx, |ui| {
+                zona.show(ui, |ui| self.panel(ui));
+            });
+            return;
+        }
         // Al cambiar de estilo: guardar el decorado del anterior y cargar el del nuevo
         match self.estilo_previo {
             Some(prev) if prev != self.estilo => {
@@ -2384,7 +2496,7 @@ impl eframe::App for App {
                 }
 
                 self.actualizar_cache(rect, ctx);
-                let t = ctx.input(|i| i.time) as f32;
+                let t = ctx.input(|i| i.time) as f32 + if self.captura.is_some() { 85.0 } else { 0.0 };
                 self.dibujar(&painter, rect, t);
 
                 if resp.hovered() && !self.mostrar_opciones {
@@ -2456,9 +2568,14 @@ impl eframe::App for App {
                     .with_inner_size([360.0, 780.0])
                     .with_always_on_top(),
                 |ctx, _clase| {
+                    let mut zona = egui::ScrollArea::vertical();
+                    if let Some(c) = &self.captura {
+                        zona = zona.vertical_scroll_offset(c.desplazar);
+                    }
                     egui::CentralPanel::default().show(ctx, |ui| {
-                        egui::ScrollArea::vertical().show(ui, |ui| self.panel(ui));
+                        zona.show(ui, |ui| self.panel(ui));
                     });
+                    self.recoger_captura(ctx, ViewportId::from_hash_of("opciones"));
                     if ctx.input(|i| i.viewport().close_requested()) {
                         self.mostrar_opciones = false;
                     }
